@@ -1,5 +1,6 @@
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
@@ -16,6 +17,7 @@ import {
   COIN,
   RPS,
   RPS_EMOJI,
+  SLOT_SYMBOLS,
   blackjackHit,
   blackjackReward,
   blackjackStand,
@@ -29,14 +31,44 @@ import {
   playSlots,
   type BlackjackState,
   type CoinSide,
+  type RouletteBet,
   type RpsChoice,
 } from '../games/logic.js';
 import { assertCasinoChannel, consumePlay, playsLeft, refundPlay, rewardLine, rewardSpades } from '../games/service.js';
+import { renderBlackjack, renderCoin, renderHighCard, renderRoulette, renderSlots, type Tone } from '../render/gameImages.js';
 import { logger } from '../util/logger.js';
 
 const GREEN = 0x57f287;
 const RED = 0xed4245;
 const GREY = 0x4f545c;
+const GOLD = 0xf2c14e;
+
+const TONE_COLOR: Record<Tone, number> = { win: GREEN, lose: RED, push: GREY, gold: GOLD, info: GOLD };
+
+/** Shared look for every game result: player as author, image, odds in the footer. */
+function gameEmbed(member: GuildMember, title: string, tone: Tone, description: string, footer: string, image?: string) {
+  const e = new EmbedBuilder()
+    .setColor(TONE_COLOR[tone])
+    .setAuthor({ name: member.displayName, iconURL: member.displayAvatarURL({ size: 64 }) })
+    .setTitle(title)
+    .setDescription(description)
+    .setFooter({ text: footer });
+  if (image) e.setImage(`attachment://${image}`);
+  return e;
+}
+
+const attach = (png: Buffer, name: string) => new AttachmentBuilder(png, { name });
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const relTime = (ms: number) => `<t:${Math.floor(ms / 1000)}:R>`;
+
+// ---------------------------------------------------------------- Roulette
+
+const betLabel = (bet: RouletteBet) => (typeof bet === 'number' ? `#${bet}` : cap(bet));
+
+function rouletteTraits(n: number, color: string): string {
+  if (n === 0) return 'Green · Zero';
+  return `${cap(color)} · ${n % 2 ? 'Odd' : 'Even'} · ${n <= 18 ? 'Low' : 'High'}`;
+}
 
 export const rouletteCommand: Command = {
   name: 'roulette',
@@ -52,19 +84,24 @@ export const rouletteCommand: Command = {
     const r = playRoulette(bet);
     const dot = { green: '🟢', red: '🔴', black: '⚫' }[r.color];
     const res = r.win ? await rewardSpades(ctx.member, r.reward, ctx.channel) : null;
+    const png = renderRoulette({ n: r.n, color: r.color, bet: betLabel(bet), win: r.win, traits: rouletteTraits(r.n, r.color) });
     await ctx.reply({
       embeds: [
-        new EmbedBuilder()
-          .setColor(r.win ? GREEN : RED)
-          .setTitle(`🎡 Roulette: ${dot} ${r.n}`)
-          .setDescription(
-            `${ctx.member} bet on **${bet}**: ${r.win ? '**you win!** 🎉' : 'no luck this time.'}\n${rewardLine(r.reward, res, left)}`,
-          )
-          .setFooter({ text: `Win chance: ${r.odds}` }),
+        gameEmbed(
+          ctx.member,
+          `🎡 Roulette · ${dot} ${r.n}`,
+          r.win ? (r.reward.instant ? 'gold' : 'win') : 'lose',
+          `${r.win ? '**You win!** 🎉' : 'The ball landed elsewhere.'}\n${rewardLine(r.reward, res, left)}`,
+          `Your bet: ${betLabel(bet)} · Win chance ${r.odds}`,
+          'roulette.png',
+        ),
       ],
+      files: [attach(png, 'roulette.png')],
     });
   },
 };
+
+// ---------------------------------------------------------------- Rock paper scissors
 
 export const rpsCommand: Command = {
   name: 'rps',
@@ -78,18 +115,28 @@ export const rpsCommand: Command = {
     const r = playRps(choice);
     if (r.outcome === 'tie') await refundPlay(ctx.member.id);
     const res = r.outcome === 'win' ? await rewardSpades(ctx.member, r.reward, ctx.channel) : null;
-    const text = { win: '**You win!** 🎉', lose: 'The bot wins.', tie: "**Tie!** This play doesn't count, go again." }[r.outcome];
+    const text = { win: '**You win!** 🎉', lose: '**The bot wins.**', tie: "**Tie!** This play doesn't count, go again." }[r.outcome];
+    const tone: Tone = r.outcome === 'win' ? 'win' : r.outcome === 'tie' ? 'push' : 'lose';
     await ctx.reply({
       embeds: [
-        new EmbedBuilder()
-          .setColor(r.outcome === 'win' ? GREEN : r.outcome === 'tie' ? GREY : RED)
-          .setTitle(`${RPS_EMOJI[choice]} vs ${RPS_EMOJI[r.bot]}`)
-          .setDescription(`${ctx.member}: ${text}\n${rewardLine(r.reward, res, r.outcome === 'tie' ? left + 1 : left)}`)
-          .setFooter({ text: 'Win chance: 1/3 (ties are replayed)' }),
+        gameEmbed(
+          ctx.member,
+          '✊ Rock · Paper · Scissors',
+          tone,
+          [
+            `# ${RPS_EMOJI[choice]}  ⚔️  ${RPS_EMOJI[r.bot]}`,
+            `-# You: ${cap(choice)}  ·  Bot: ${cap(r.bot)}`,
+            text,
+            rewardLine(r.reward, res, r.outcome === 'tie' ? left + 1 : left),
+          ].join('\n'),
+          'Win chance 1/3 · ties are replayed for free',
+        ),
       ],
     });
   },
 };
+
+// ---------------------------------------------------------------- Coin flip
 
 export const coinflipCommand: Command = {
   name: 'coinflip',
@@ -105,15 +152,21 @@ export const coinflipCommand: Command = {
     const res = r.win ? await rewardSpades(ctx.member, r.reward, ctx.channel) : null;
     await ctx.reply({
       embeds: [
-        new EmbedBuilder()
-          .setColor(r.win ? GREEN : RED)
-          .setTitle(`🪙 ${r.side.toUpperCase()}`)
-          .setDescription(`${ctx.member} called **${call}**: ${r.win ? '**you win!** 🎉' : 'not this time.'}\n${rewardLine(r.reward, res, left)}`)
-          .setFooter({ text: 'Win chance: 50%' }),
+        gameEmbed(
+          ctx.member,
+          `🪙 Coin flip · ${cap(r.side)}`,
+          r.win ? 'win' : 'lose',
+          `${r.win ? '**You called it!** 🎉' : 'Not this time.'}\n${rewardLine(r.reward, res, left)}`,
+          'Win chance 50%',
+          'coin.png',
+        ),
       ],
+      files: [attach(renderCoin({ side: r.side, call, win: r.win }), 'coin.png')],
     });
   },
 };
+
+// ---------------------------------------------------------------- Slots
 
 export const slotsCommand: Command = {
   name: 'slots',
@@ -125,14 +178,19 @@ export const slotsCommand: Command = {
     const r = playSlots();
     const res = r.reward.points > 0 || r.reward.instant ? await rewardSpades(ctx.member, r.reward, ctx.channel) : null;
     const text = { jackpot: '💥 **JACKPOT!**', triple: '🎉 **Three of a kind!**', pair: '👍 **A pair!**', none: 'No match.' }[r.outcome];
+    const tone: Tone = r.outcome === 'jackpot' ? 'gold' : r.outcome === 'none' ? 'lose' : 'win';
     await ctx.reply({
       embeds: [
-        new EmbedBuilder()
-          .setColor(r.outcome === 'none' ? RED : GREEN)
-          .setTitle(`🎰 [ ${r.reels.join(' | ')} ]`)
-          .setDescription(`${ctx.member}: ${text}\n${rewardLine(r.reward, res, left)}`)
-          .setFooter({ text: 'Pair 41.7% · Triple 2.3% · ♠️♠️♠️ 0.46%' }),
+        gameEmbed(
+          ctx.member,
+          `🎰 Slots · ${r.reels.join(' ')}`,
+          tone,
+          `${text}\n${rewardLine(r.reward, res, left)}`,
+          'Pair 41.7% · Triple 2.3% · ♠♠♠ 0.46%',
+          'slots.png',
+        ),
       ],
+      files: [attach(renderSlots({ reels: r.reels, symbols: SLOT_SYMBOLS, outcome: r.outcome }), 'slots.png')],
     });
   },
 };
@@ -159,10 +217,13 @@ export const highcardCommand: Command = {
         content: `${opponent}`,
         allowedMentions: { users: [opponent.id] },
         embeds: [
-          new EmbedBuilder()
-            .setColor(0xf2c14e)
-            .setTitle('⚔️ High card duel!')
-            .setDescription(`${ctx.member} challenges ${opponent}. Highest card wins 1 ♠ point. Each player uses one play.\nExpires in 60 seconds.`),
+          gameEmbed(
+            ctx.member,
+            '⚔️ High card duel!',
+            'gold',
+            `${ctx.member} challenges ${opponent}.\nHighest card wins **1 ♠ point**. Each player uses one play.\nExpires ${relTime(expires)}.`,
+            'Ace is high · equal ranks are redrawn',
+          ),
         ],
         components: [row],
       });
@@ -171,15 +232,21 @@ export const highcardCommand: Command = {
     const left = await consumePlay(ctx.member);
     const r = playHighCard();
     const win = r.winner === 'a';
-    const res = win ? await rewardSpades(ctx.member, { points: 1, instant: false }, ctx.channel) : null;
+    const reward = { points: win ? 1 : 0, instant: false };
+    const res = win ? await rewardSpades(ctx.member, reward, ctx.channel) : null;
+    const png = renderHighCard({ nameA: ctx.member.displayName, nameB: 'Dealer', a: r.a, b: r.b, winner: r.winner });
     await ctx.reply({
       embeds: [
-        new EmbedBuilder()
-          .setColor(win ? GREEN : RED)
-          .setTitle(`🃏 You ${card(r.a).label} vs Bot ${card(r.b).label}`)
-          .setDescription(`${ctx.member}: ${win ? '**you win!** 🎉' : 'the bot wins.'}\n${rewardLine({ points: win ? 1 : 0, instant: false }, res, left)}`)
-          .setFooter({ text: 'Win chance: 50% (equal ranks are redrawn)' }),
+        gameEmbed(
+          ctx.member,
+          `🃏 High card · ${card(r.a).label} vs ${card(r.b).label}`,
+          win ? 'win' : 'lose',
+          `${win ? '**You win!** 🎉' : '**The dealer wins.**'}\n${rewardLine(reward, res, left)}`,
+          'Win chance 50% · equal ranks are redrawn',
+          'highcard.png',
+        ),
       ],
+      files: [attach(png, 'highcard.png')],
     });
   },
 };
@@ -193,45 +260,75 @@ interface BjSession {
   left: number;
   message: Message | null;
   timer: NodeJS.Timeout;
+  deadline: number;
 }
 const bjSessions = new Map<string, BjSession>();
 const BJ_TIMEOUT = 120_000;
 
+function totalText(ids: number[]): string {
+  const { total, soft } = handTotal(ids);
+  if (total > 21) return `${total} BUST`;
+  return soft && total < 21 ? `SOFT ${total}` : String(total);
+}
+
+function bjOutcome(state: BlackjackState): { banner: string; tone: Tone; text: string } | null {
+  if (!state.done || !state.result) return null;
+  const p = handTotal(state.player).total;
+  const d = handTotal(state.dealer).total;
+  switch (state.result) {
+    case 'blackjack':
+      return { banner: 'BLACKJACK!', tone: 'gold', text: '🂡 **Blackjack!** A natural 21.' };
+    case 'win':
+      return d > 21
+        ? { banner: 'DEALER BUSTS', tone: 'win', text: `🎉 **Dealer busts with ${d}!** You win.` }
+        : { banner: 'YOU WIN', tone: 'win', text: `🎉 **${p} beats ${d}.** You win!` };
+    case 'push':
+      return { banner: 'PUSH', tone: 'push', text: `🤝 **Push at ${p}.** Nobody wins.` };
+    case 'lose':
+      if (p > 21) return { banner: 'BUST', tone: 'lose', text: `💥 **Bust with ${p}.** Dealer wins.` };
+      if (state.dealer.length === 2 && d === 21) return { banner: 'DEALER BLACKJACK', tone: 'lose', text: '💀 **Dealer has blackjack.**' };
+      return { banner: 'DEALER WINS', tone: 'lose', text: `💀 **${d} beats ${p}.** Dealer wins.` };
+  }
+}
+
 function bjView(s: BjSession, extra = '') {
   const { state } = s;
-  const show = (ids: number[]) => ids.map((id) => `\`${card(id).label}\``).join(' ');
-  const dealerCards = state.done ? show(state.dealer) : `${show(state.dealer.slice(0, 1))} \`??\``;
-  const dealerTotal = state.done ? ` (${handTotal(state.dealer).total})` : '';
-  const resultText = {
-    blackjack: '🂡 **Blackjack!** You win 2 ♠ points.',
-    win: '🎉 **You win!**',
-    push: '🤝 **Push.** Nobody wins.',
-    lose: '💀 **Dealer wins.**',
-  };
-  const embed = new EmbedBuilder()
-    .setColor(!state.done ? 0xf2c14e : state.result === 'win' || state.result === 'blackjack' ? GREEN : state.result === 'push' ? GREY : RED)
-    .setTitle('🂡 Blackjack')
-    .setDescription(
-      [
-        `**${s.member.displayName}**: ${show(state.player)} (${handTotal(state.player).total})`,
-        `**Dealer**: ${dealerCards}${dealerTotal}`,
-        state.done && state.result ? `\n${resultText[state.result]}` : '',
-        extra,
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    )
-    .setFooter({ text: 'Dealer stands on 17 · Win ≈ 43% · Blackjack ≈ 4.8%' });
+  const outcome = bjOutcome(state);
+  const up = state.dealer[0] ?? 1;
+  const png = renderBlackjack({
+    playerName: s.member.displayName,
+    player: state.player,
+    dealer: state.dealer,
+    hideHole: !state.done,
+    playerTotal: totalText(state.player),
+    dealerTotal: state.done ? totalText(state.dealer) : `${handTotal([up]).total} + ?`,
+    banner: outcome ? { text: outcome.banner, tone: outcome.tone } : undefined,
+  });
+  const description = outcome
+    ? [outcome.text, extra].filter(Boolean).join('\n')
+    : `You have **${totalText(state.player).toLowerCase()}**, the dealer shows **${card(up).label}**.\n` +
+      `Hit to draw a card or stand to hold. Auto-stand ${relTime(s.deadline)}.`;
+  const embed = gameEmbed(
+    s.member,
+    '🂡 Blackjack',
+    outcome?.tone ?? 'info',
+    description,
+    'Dealer stands on 17 · Win ≈ 43% · Blackjack ≈ 4.8%',
+    'blackjack.png',
+  );
   const components = state.done
     ? []
     : [
         new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder().setCustomId(`bj:hit:${s.member.id}`).setLabel('Hit').setStyle(ButtonStyle.Primary),
-          new ButtonBuilder().setCustomId(`bj:stand:${s.member.id}`).setLabel('Stand').setStyle(ButtonStyle.Secondary),
+          new ButtonBuilder().setCustomId(`bj:hit:${s.member.id}`).setLabel('Hit').setEmoji('🃏').setStyle(ButtonStyle.Success),
+          new ButtonBuilder().setCustomId(`bj:stand:${s.member.id}`).setLabel('Stand').setEmoji('✋').setStyle(ButtonStyle.Danger),
         ),
       ];
-  return { embeds: [embed], components };
+  return { embeds: [embed], components, files: [attach(png, 'blackjack.png')] };
 }
+
+/** Same view for message edits: replaces the old picture instead of adding a second one. */
+const bjEdit = (s: BjSession, extra = '') => ({ ...bjView(s, extra), attachments: [] });
 
 async function finishBlackjack(s: BjSession): Promise<string> {
   clearTimeout(s.timer);
@@ -256,11 +353,12 @@ export const blackjackCommand: Command = {
       channel: ctx.channel,
       left,
       message: null,
+      deadline: Date.now() + BJ_TIMEOUT,
       timer: setTimeout(() => {
         // Auto-stand when the player walks away.
         blackjackStand(session.state);
         finishBlackjack(session)
-          .then((line) => session.message?.edit(bjView(session, `⌛ Time's up: auto-stand.\n${line}`)))
+          .then((line) => session.message?.edit(bjEdit(session, `⌛ Time's up: auto-stand.\n${line}`)))
           .catch((err) => logger.warn({ err }, 'Blackjack timeout failed'));
       }, BJ_TIMEOUT),
     };
@@ -302,12 +400,12 @@ export function registerGameComponents(): void {
     if (action === 'hit') blackjackHit(s.state);
     else blackjackStand(s.state);
     if (!s.state.done) {
-      await interaction.update(bjView(s));
+      await interaction.update(bjEdit(s));
       return;
     }
     await interaction.deferUpdate();
     const line = await finishBlackjack(s);
-    await interaction.editReply(bjView(s, line));
+    await interaction.editReply(bjEdit(s, line));
   });
 
   onComponent('hc', async (interaction, [action, challengerId, opponentId, expires]) => {
@@ -335,18 +433,23 @@ export function registerGameComponents(): void {
     const r = playHighCard();
     const winner = r.winner === 'a' ? challenger : opponent;
     const channel = interaction.channel!;
-    const res = await rewardSpades(winner, { points: 1, instant: false }, channel);
+    const reward = { points: 1, instant: false };
+    const res = await rewardSpades(winner, reward, channel);
+    const png = renderHighCard({ nameA: challenger.displayName, nameB: opponent.displayName, a: r.a, b: r.b, winner: r.winner });
     await interaction.update({
       content: '',
       embeds: [
-        new EmbedBuilder()
-          .setColor(GREEN)
-          .setTitle(`⚔️ ${card(r.a).label} vs ${card(r.b).label}`)
-          .setDescription(
-            `${challenger} drew **${card(r.a).name}**, ${opponent} drew **${card(r.b).name}**.\n🏆 ${winner} wins!\n` +
-              rewardLine({ points: 1, instant: false }, res, winner.id === challenger.id ? chalLeft : oppLeft),
-          ),
+        gameEmbed(
+          winner,
+          `⚔️ Duel · ${card(r.a).label} vs ${card(r.b).label}`,
+          'gold',
+          `${challenger} drew **${card(r.a).name}**, ${opponent} drew **${card(r.b).name}**.\n🏆 ${winner} wins!\n` +
+            rewardLine(reward, res, winner.id === challenger.id ? chalLeft : oppLeft),
+          'Ace is high · equal ranks are redrawn',
+          'duel.png',
+        ),
       ],
+      files: [attach(png, 'duel.png')],
       components: [],
     });
   });

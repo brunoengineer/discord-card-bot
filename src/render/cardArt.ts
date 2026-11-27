@@ -207,6 +207,62 @@ export function drawCard(ctx: SKRSContext2D, cardId: number, x: number, y: numbe
   ctx.restore();
 }
 
+/** Face-down card: burgundy back with a gold lattice and a spade medallion. */
+export function drawCardBack(ctx: SKRSContext2D, x: number, y: number, w: number, h: number): void {
+  const radius = w * 0.1;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = w * 0.12;
+  ctx.shadowOffsetY = w * 0.05;
+  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+  grad.addColorStop(0, '#8c1a2c');
+  grad.addColorStop(1, '#4a0a16');
+  ctx.fillStyle = grad;
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.stroke();
+
+  const inset = w * 0.08;
+  const ix = x + inset;
+  const iy = y + inset;
+  const iw = w - inset * 2;
+  const ih = h - inset * 2;
+  ctx.save();
+  roundRect(ctx, ix, iy, iw, ih, radius * 0.6);
+  ctx.clip();
+  ctx.globalAlpha = 0.3;
+  ctx.strokeStyle = COLORS.gold;
+  ctx.lineWidth = Math.max(1, w * 0.012);
+  const step = w * 0.13;
+  for (let i = -ih; i < iw + ih; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(ix + i, iy);
+    ctx.lineTo(ix + i + ih, iy + ih);
+    ctx.moveTo(ix + i, iy + ih);
+    ctx.lineTo(ix + i + ih, iy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = COLORS.gold;
+  ctx.lineWidth = Math.max(1.5, w * 0.02);
+  roundRect(ctx, ix, iy, iw, ih, radius * 0.6);
+  ctx.stroke();
+
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  ctx.fillStyle = '#4a0a16';
+  ctx.beginPath();
+  ctx.arc(cx, cy, w * 0.21, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  drawSuit(ctx, 'spades', cx, cy, w * 0.22, COLORS.gold);
+  ctx.restore();
+}
+
 /** Casino felt background with vignette and a thin gold frame. */
 export function drawFelt(ctx: SKRSContext2D, w: number, h: number): void {
   const g = ctx.createRadialGradient(w / 2, h * 0.45, 0, w / 2, h * 0.45, Math.max(w, h) * 0.75);
