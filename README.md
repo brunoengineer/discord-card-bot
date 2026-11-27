@@ -60,6 +60,7 @@ Full reference: [docs/commands.md](docs/commands.md).
 
 | Guide | For |
 |---|---|
+| [Local testing](docs/local-testing.md) | Test everything on your PC in minutes (checklist) |
 | [Discord developer setup](docs/discord-developer-setup.md) | Creating the bot, intents, invite link |
 | [Server setup](docs/server-setup.md) | Roles, channels, permissions, panels |
 | [Verification](docs/verification.md) | Captcha.bot, Turnstile, free alternatives |
