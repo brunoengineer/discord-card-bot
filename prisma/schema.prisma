@@ -1,0 +1,243 @@
+// Prisma schema for the casino card-collector bot.
+// Runs on SQLite (default) and PostgreSQL: see docs/database.md for how to switch.
+// "Enum-like" columns are plain strings on purpose so the same schema works on both databases;
+// the allowed values live in src/db/types.ts.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+/// A Discord member the bot has seen. `id` is the Discord user id.
+model Member {
+  id             String    @id
+  username       String
+  displayName    String
+  verifiedAt     DateTime?
+  /// Normalized (lower-case) email given in #initial-rules. Optional.
+  email          String?   @unique
+  emailConsentAt DateTime?
+  registeredAt   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  cards     CardOwnership[]
+  stats     MemberStats?
+  allTime   AllTimeStats?
+  cardsSeen AllTimeCardSeen[]
+  events    CardEvent[]
+}
+
+/// One open season at a time. A moderator reset closes it and opens the next.
+model Season {
+  id        Int       @id @default(autoincrement())
+  number    Int       @unique
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+  resetById String?
+
+  snapshots SeasonSnapshot[]
+}
+
+/// Cards a member owns in the current season (cleared by a season reset).
+model CardOwnership {
+  memberId        String
+  cardId          Int
+  count           Int      @default(1)
+  firstAcquiredAt DateTime @default(now())
+  lastAcquiredAt  DateTime @default(now())
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([memberId, cardId])
+}
+
+/// Audit trail of every card ever granted. Never cleared.
+model CardEvent {
+  id       Int      @id @default(autoincrement())
+  seasonId Int
+  memberId String
+  cardId   Int
+  /// DROP | MOD_GIVE | HEARTS | DIAMONDS | CLUBS | SPADES
+  source   String
+  byModId  String?
+  at       DateTime @default(now())
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+  @@index([seasonId])
+}
+
+/// A card dropped in a channel. The first verified member to react claims it.
+model Drop {
+  id          Int       @id @default(autoincrement())
+  seasonId    Int
+  channelId   String
+  messageId   String?   @unique
+  cardId      Int
+  /// AUTO | MOD
+  spawnedBy   String
+  spawnedById String?
+  /// OPEN | CLAIMED | EXPIRED
+  status      String    @default("OPEN")
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime
+  claimedById String?
+  claimedAt   DateTime?
+
+  @@index([status])
+}
+
+/// Cached per-member season stats so the leaderboard is a cheap query.
+model MemberStats {
+  memberId      String    @id
+  uniqueCount   Int       @default(0)
+  totalCount    Int       @default(0)
+  /// When uniqueCount last increased: the leaderboard tie-breaker ("who got there first").
+  uniqueCountAt DateTime?
+  bestHandScore Int       @default(0)
+  bestHandLabel String?
+  /// Comma-separated card ids of the best hand.
+  bestHandCards String?
+  bestHandAt    DateTime?
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([bestHandScore])
+}
+
+/// Point balance per member per suit (hearts/diamonds/clubs/spades) plus cap counters.
+model PointLedger {
+  memberId    String
+  suit        String
+  points      Float     @default(0)
+  dayKey      String    @default("")
+  dailyCards  Int       @default(0)
+  weekKey     String    @default("")
+  weeklyCards Int       @default(0)
+  lastPointAt DateTime?
+
+  @@id([memberId, suit])
+}
+
+/// Hashes of a member's recent qualifying messages, used to ignore repeated messages.
+model ActivityFingerprint {
+  id       Int      @id @default(autoincrement())
+  memberId String
+  hash     String
+  at       DateTime @default(now())
+
+  @@index([memberId, at])
+}
+
+/// Makes sure a message is rewarded only once per reward kind (MEME / SUGGESTION).
+model RewardedMessage {
+  messageId String
+  kind      String
+  memberId  String
+  points    Float    @default(0)
+  at        DateTime @default(now())
+
+  @@id([messageId, kind])
+}
+
+/// One row per (message, reactor): reactions received, for the hearts rule.
+model ReactionCredit {
+  messageId String
+  reactorId String
+  authorId  String
+  at        DateTime @default(now())
+
+  @@id([messageId, reactorId])
+  @@index([messageId])
+}
+
+/// Daily heart points per member, used by /economy-stats to tune thresholds.
+model DailyActivity {
+  memberId    String
+  dayKey      String
+  heartPoints Float  @default(0)
+
+  @@id([memberId, dayKey])
+  @@index([dayKey])
+}
+
+/// Casino mini-game plays per member per day.
+model GameDaily {
+  memberId String
+  dayKey   String
+  plays    Int    @default(0)
+
+  @@id([memberId, dayKey])
+}
+
+/// One-time links for the Turnstile verification page.
+model VerificationToken {
+  token     String    @id
+  memberId  String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([memberId])
+}
+
+/// Runtime settings editable by moderators (e.g. the custom !cards-rules text).
+model GuildSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+/// Frozen top 20 of a finished season (Hall of Fame).
+model SeasonSnapshot {
+  id            Int      @id @default(autoincrement())
+  seasonId      Int
+  rank          Int
+  memberId      String
+  displayName   String
+  bestHandLabel String
+  bestHandScore Int
+  uniqueCount   Int
+  achievedAt    DateTime
+
+  season Season @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, rank])
+  @@index([memberId])
+}
+
+/// All-time totals. Never touched by a season reset.
+model AllTimeStats {
+  memberId            String    @id
+  totalCardsReceived  Int       @default(0)
+  totalCardsAt        DateTime?
+  distinctCardsEver   Int       @default(0)
+  distinctCardsAt     DateTime?
+  interactions        Int       @default(0)
+  interactionsAt      DateTime?
+  qualifyingMessages  Int       @default(0)
+  reactionsReceived   Int       @default(0)
+  dropsClaimed        Int       @default(0)
+  memesApproved       Int       @default(0)
+  suggestionsApproved Int       @default(0)
+  gamesPlayed         Int       @default(0)
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+}
+
+/// Every distinct card a member has ever owned (for the all-time "variety" board).
+model AllTimeCardSeen {
+  memberId    String
+  cardId      Int
+  firstSeenAt DateTime @default(now())
+
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([memberId, cardId])
+}

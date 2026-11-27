@@ -1,0 +1,87 @@
+# ---------------------------------------------------------------------------
+# Game configuration. Every number that shapes the card economy lives here.
+# Channels and roles can be given by NAME (as shown in Discord, without #)
+# or by ID. Restart the bot after editing. Reference: docs/configuration.md
+# ---------------------------------------------------------------------------
+
+prefix: "!"
+
+# Day/week boundaries for daily and weekly caps (IANA time zone).
+timezone: "America/Sao_Paulo"
+
+channels:
+  verify: verify
+  initialRules: initial-rules
+  cards: cards              # !cards only works here (mods can use it anywhere)
+  memes: memes              # ♦ diamonds
+  suggestions: suggestions  # ♣ clubs
+  casino: casino            # ♠ spades mini-games
+  modLog: mod-log
+  hallOfFame: hall-of-fame
+
+roles:
+  verified: Verified
+  player: Player
+  moderator: Moderator
+
+# Where card rewards are announced: "same" = channel where it happened, "cards" = the #cards channel.
+announceRewardsIn: same
+
+drops:
+  enabled: true
+  # Channels where cards drop automatically. Empty list = no automatic drops.
+  channels: [general]
+  minMessagesBetweenDrops: 25
+  cooldownMinutes: 20
+  chancePerMessage: 0.15
+  maxDropsPerHour: 2
+  expireMinutes: 10
+  claimEmoji: "🃏"
+
+leaderboard:
+  size: 20
+  minUniqueCards: 5        # season board (!cards-table)
+  minAllTimeCards: 5       # all-time board (!cards-alltime)
+
+# ♥ Hearts: chat activity
+hearts:
+  enabled: true
+  # Empty = every channel except excludedChannels.
+  channels: []
+  excludedChannels: [verify, initial-rules, mod-log, casino, hall-of-fame]
+  minChars: 20
+  minWords: 4
+  cooldownSeconds: 45
+  duplicateWindow: 20       # compare against the member's last N qualifying messages
+  pointsPerMessage: 1
+  pointsPerReactionReceived: 0.5
+  maxReactionsCountedPerMessage: 3
+  pointsPerCard: 30
+  maxCardsPerDay: 2
+
+# ♦ Diamonds: memes approved by a moderator
+diamonds:
+  enabled: true
+  approveEmoji: "♦️"
+  pointsPerApproval: 1
+  viralReactions: 10        # distinct member reactions at approval time to count double
+  viralPoints: 2
+  pointsPerCard: 3
+  maxCardsPerDay: 1
+
+# ♣ Clubs: suggestions / bug reports approved by a moderator
+clubs:
+  enabled: true
+  approveEmoji: "♣️"
+  maxCardsPerWeek: 3
+
+# ♠ Spades: casino mini-games (play money only)
+spades:
+  enabled: true
+  playsPerDay: 5
+  pointsPerCard: 4
+  maxCardsPerDay: 1
+
+reset:
+  # true = only server Administrators can run !reset-cards (otherwise Moderators too)
+  adminOnly: false

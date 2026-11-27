@@ -1,0 +1,50 @@
+# Start:   docker compose up -d --build
+# Logs:    docker compose logs -f bot
+# Update:  git pull && docker compose up -d --build
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      # SQLite file inside the persistent volume. For PostgreSQL see docs/database.md.
+      DATABASE_URL: file:/app/data/bot.db
+    volumes:
+      - bot-data:/app/data
+      # Edit config/game.yml and config/cards-rules.md on the host, then: docker compose restart bot
+      - ./config:/app/config:ro
+    ports:
+      # Only needed for VERIFICATION_PROVIDER=turnstile|both (the verification page).
+      - "3000:3000"
+
+  # Optional: free public URL for the verification page via Cloudflare Tunnel.
+  # Enable with: docker compose --profile tunnel up -d   (needs CLOUDFLARE_TUNNEL_TOKEN in .env)
+  # Then point the tunnel's public hostname to http://bot:3000 and set PUBLIC_URL to it.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [bot]
+
+  # Optional: local PostgreSQL for testing the Postgres setup (docs/database.md).
+  # Enable with: docker compose --profile postgres up -d postgres
+  postgres:
+    image: postgres:17
+    profiles: [postgres]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cardbot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: cardbot
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+volumes:
+  bot-data:
+  pg-data:

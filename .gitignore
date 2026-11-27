@@ -1,0 +1,12 @@
+node_modules/
+dist/
+src/generated/
+data/
+tmp/
+*.db
+*.db-journal
+.env
+.env.*
+!.env.example
+*.log
+coverage/

@@ -1,0 +1,6 @@
+dist
+src/generated
+data
+tmp
+prisma/migrations
+*.md
